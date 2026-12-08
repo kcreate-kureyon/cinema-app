@@ -3,6 +3,7 @@
 シネマ担当者が入力 → PDFを作ってお客さんに確認 → 直しはその状態から → OKならPDFと原稿データを高橋さんへ。
 決まりは secretary/notes/2026-10-28-decisions.md・engineering/cinema/README.md（YOU 2026-10-28）"""
 import hmac
+import html as _html
 import io
 import os
 import unicodedata
@@ -15,6 +16,7 @@ import importlib
 import cinema_ai as ai
 import cinema_core as core
 import cinema_io as cio
+import title_check as tchk
 import ui_style as ui
 
 # 部品のファイルが新しくなっていたら読み直す（Streamlit Cloud は更新しても部品を古いまま使い続け、
@@ -27,7 +29,7 @@ def _fresh(mod):
         pass
     return mod
 
-core, cio, ai, ui = _fresh(core), _fresh(cio), _fresh(ai), _fresh(ui)
+core, cio, ai, ui, tchk = _fresh(core), _fresh(cio), _fresh(ai), _fresh(ui), _fresh(tchk)
 
 st.set_page_config(page_title="シネマ原稿アプリ", page_icon="🎬", layout="wide")
 ui.apply()  # 見た目をシネマの原稿に合わせる
@@ -387,6 +389,30 @@ with tabs[5]:
     st.download_button("📄 PDFをダウンロード（お客さん確認用・続きの修正にも使えます）", pdf_dl,
                        file_name=f"{name}.pdf", mime="application/pdf", width="stretch", on_click="ignore")
     st.caption("このPDFの中に原稿の中身も入っています。直すときは、最初の画面の「続きから修正」にこのPDFを入れてください。OKになったら、このPDFを高橋さんにメールしてください。")
+
+    # ---- 作品名チェック（12/08 YOU：劇場版の付け忘れ・～などの区切り・PG12/R15+ に気がつけるように。AIなし・自動では直さない）
+    st.divider()
+    st.subheader("🎬 作品名チェック（映画.com・公式サイトとくらべる）")
+    st.caption("作品名だけを映画.comと各作品の公式サイトで調べます（紹介文や原稿のデータは外に出しません）。お知らせだけで、自動では直しません。")
+    titles = [t.get("title", "") for t in data.get("theaters", {}).values()] + [r.get("title", "") for r in data.get("table", [])]
+    tsig = repr(titles)
+    if st.button("🎬 作品名をチェックする（30秒ほど）", width="stretch"):
+        with st.spinner("映画.comと公式サイトを読んでいます…"):
+            try:
+                ss["title_chk"] = (tsig, tchk.check_titles(titles), None)
+            except Exception as e:
+                ss["title_chk"] = (tsig, [], str(e))
+    if "title_chk" in ss:
+        csig, rows, err = ss["title_chk"]
+        if csig != tsig: st.caption("※ チェックしたあとに作品名が変わっています。もう一度押すと今の作品名でチェックします。")
+        if err: st.warning(f"チェックできませんでした：{err}")
+        bad = [r for r in rows if r.get("注意")]
+        if rows and not bad: st.success("気になる作品名はありませんでした。")
+        for r in bad:
+            body = "<br>".join("・" + _html.escape(x) for x in r["注意"])
+            link = f"<br><small><a href='{r['url']}' target='_blank'>映画.com</a>" + (f"　<a href='{r.get('公式サイト')}' target='_blank'>公式サイト</a>" if r.get("公式サイト") else "") + "</small>" if r.get("url") else ""
+            st.markdown(f"<div style='margin-bottom:.5em'>⚠️ <b>{_html.escape(r['原稿'])}</b><br>{body}{link}</div>", unsafe_allow_html=True)
+        if rows: st.caption("映画.comに無い作品・別の作品のページを拾うこともあります。最後は公式サイトと映画館の確認が正です。")
 
     # ---- AIチェック（お知らせ。自動では直さない・失敗してもPDFには関係ない）
     st.divider()

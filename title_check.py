@@ -1,7 +1,7 @@
 # 作品名のチェック（2026-12-08 YOU「虎に翼の劇場版・アイカツの～に気がつける仕組みを、アプリで作成するとき」）
 # 映画.com の作品ページを読み、原稿の作品名とくらべる（AIは使わない・お金はかからない）
 #  ① 字のちがい（スペース・記号を外してくらべる）＝「劇場版」の付け忘れ など
-#  ② 年齢制限（PG12・R15+・R18+）が映画.comにあるのに原稿に無い／ちがう
+#  ② 年齢制限 R15+・R18+ が映画.comにあるのに原稿に無い／ちがう（PG12 は知らせない・12/08 YOU）
 #  ③ 作品名の中にスペースがある＝副題の区切り（～・／・：など）は公式サイトで確かめる、の声かけ（公式サイトの題も出す）
 import re, html, unicodedata, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -51,7 +51,8 @@ def one(title):
         wr = mr.group(1) if mr else ""
         if core(web) != core(title):
             r["注意"].append(f"作品名の字がちがう（映画.com：{web}）")
-        if wr and wr != rate_of(title):
+        # 12/08 YOU「PGは指摘なくてOK・Rだけ教えてほしい」→ R15+・R18+ だけ知らせる（PG12 は知らせない）
+        if wr.startswith("R") and wr != rate_of(title):
             r["注意"].append(f"年齢制限：映画.comは {wr}・原稿は {rate_of(title) or 'なし'}")
         ot, ou = _official_title(p)
         r["公式サイトの題"] = ot; r["公式サイト"] = ou

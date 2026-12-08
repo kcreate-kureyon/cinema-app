@@ -433,7 +433,7 @@ def checks(raw, data):
                 if a and b and a != b:
                     out.append(f"「{t['title']}」の公開日が、上の紹介（{a[0]}/{a[1]}）と下の表（{b[0]}/{b[1]}）でちがいます")
                 rt_a, rt_b = rating_of(t["title"]), rating_of(title)
-                if rt_a != rt_b:
+                if rt_a != rt_b and (rt_a + rt_b).count("R"):   # 12/08 YOU：PG12 のちがいは知らせない（Rだけ）
                     out.append(f"「{t['title']}」のR指定（{rt_a or 'なし'}）が、下の表（{rt_b or 'なし'}）とちがいます")
                 break
     return out

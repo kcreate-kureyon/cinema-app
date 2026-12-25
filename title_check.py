@@ -49,6 +49,8 @@ def one(title):
         info = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", p))
         mr = re.search(r"\d{4}年製作／[^劇]*?／(PG12|R15\+|R18\+)／", info)
         wr = mr.group(1) if mr else ""
+        # 作品名が映画.comと同じときだけ、画面に「付ける」ボタンを出す（別の作品のページを拾うことがあるため）
+        if wr.startswith("R") and wr != rate_of(title) and core(web) == core(title): r["付ける"] = wr
         if core(web) != core(title):
             r["注意"].append(f"作品名の字がちがう（映画.com：{web}）")
         # 12/08 YOU「PGは指摘なくてOK・Rだけ教えてほしい」→ R15+・R18+ だけ知らせる（PG12 は知らせない）
@@ -66,7 +68,7 @@ def one(title):
         if any(x.startswith("作品名の字がちがう") for x in r["注意"]) and ot:
             r["注意"].append(f"公式サイトの題：{ot}")
     except Exception as e:
-        r["注意"].append(f"映画.comを読めなかった（{type(e).__name__}）")
+        r["注意"].append(f"映画.comを読めなかった（{type(e).__name__}）"); r["読めない"] = True
     return r
 
 def check_titles(titles):
@@ -76,4 +78,28 @@ def check_titles(titles):
         if t.strip() and k not in seen: seen.add(k); todo.append(t)
     with ThreadPoolExecutor(max_workers=6) as ex:
         return list(ex.map(one, todo))
+
+# ---- 裏で自動チェック（2026-12-25 YOU「それをアプリのときにやってほしい」）。画面を止めない・同じ作品名は半日のあいだ調べ直さない
+import time, threading
+_POOL = ThreadPoolExecutor(max_workers=6)
+_JOBS, _LOCK = {}, threading.Lock()
+KEEP = 12 * 3600
+
+def auto(titles, again=False):
+    """作品名の一覧 → (終わった結果, まだ調べている本数)。初めての作品名だけ裏で調べ始める"""
+    now, seen, todo = time.time(), set(), []
+    for t in titles:
+        k = core(t)
+        if k and k not in seen: seen.add(k); todo.append(t)
+    rows, wait = [], 0
+    with _LOCK:
+        for t in [t for t, (at, _) in _JOBS.items() if now - at > KEEP]: _JOBS.pop(t)
+        for t in todo:
+            if again: _JOBS.pop(t, None)
+            if t not in _JOBS: _JOBS[t] = (now, _POOL.submit(one, t))
+            f = _JOBS[t][1]
+            if f.done(): rows.append(f.result())
+            else: wait += 1
+    return rows, wait
+
 _loaded_mtime = __import__('os').path.getmtime(__file__)

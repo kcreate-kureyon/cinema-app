@@ -32,10 +32,15 @@ def with_rating(title, rate):
 # 英語のつづりの文字（前後がこれ同士なら、間のスペースは半角にする）
 LATIN = r"[A-Za-zＡ-Ｚａ-ｚ0-9０-９'’&.,!?:\-]"
 
+# シリーズの番号（2・3・II など）の前のスペースは半角（YOU 2026-12-25「1 2 3 などシリーズ書いてあるのは半角で」「スペースね」・男たちの挽歌 II）
+# 1984 のような3けた以上の数字・「5つの」のように言葉が続く物は、番号と見ない
+SERIES = r"　(?=(?:[0-9０-９]{1,2}|[IVXＩＶＸ]{1,4}|[Ⅰ-Ⅻ])(?:$|[　 （(：:～〜~／/「『]))"
+
 def zen_space(s):
     """タイトルのスペースは全角にそろえる。
     ただし英語のつづりの単語と単語の間は半角スペース（YOU 10/29「BYE BYE LOVE」）"""
     s = re.sub(r"[  　]+", "　", nfc(s).strip())
+    s = re.sub(SERIES, " ", s)
     return re.sub(r"(?<=" + LATIN + r")　(?=" + LATIN + r")", " ", s)
 
 def cut_made(s):
@@ -60,6 +65,20 @@ def norm_date(s):
     s = nfc(s).strip().replace("／", "/")
     m = re.match(r"(\d{1,2})\s*/\s*(\d{1,2})", s)
     return f"{int(m.group(1))}/{int(m.group(2))}" if m else s
+
+def issue_fix(issue, today=None):
+    """号の打ちまちがい（2026-12-25 YOU：2027年2月号を「2602」と入れて、2/23 の曜日が2026年の（月）になった）。
+    もう過ぎた号・半年より先の号なら、同じ月のこれから出る号（例 2702）を返す。おかしくなければ "" """
+    import datetime
+    iss = unicodedata.normalize("NFKC", issue or "").strip()
+    if not (len(iss) == 4 and iss.isdigit() and 1 <= int(iss[2:]) <= 12):
+        return ""
+    t = today or datetime.date.today()
+    y, m = 2000 + int(iss[:2]), int(iss[2:])
+    if 0 <= (y - t.year) * 12 + m - t.month <= 6:
+        return ""
+    fix = f"{(t.year if m >= t.month else t.year + 1) % 100:02d}{m:02d}"
+    return fix if fix != iss else ""
 
 def _year_for(month, issue=""):
     """日付の年：号（2612＝2026年12月号）から。号の月より半年以上前の月なら翌年（12月号の1/5 → 2027年）"""
@@ -401,7 +420,7 @@ def _md(s):
     m = re.search(r"(\d{1,2})\s*[/／月]\s*(\d{1,2})", unicodedata.normalize("NFKC", nfc(s or "")))
     return (int(m.group(1)), int(m.group(2))) if m else None
 
-def checks(raw, data):
+def checks(raw, data, today=None):
     """raw＝そろえる前（「〜12/10」が残っている）・data＝そろえた後。注意の文の一覧（2026-11-06 YOU・2612ペアチェックの指摘から）"""
     out = []
     raw_titles = [r.get("title", "") for r in raw.get("table", [])] + [t.get("title", "") for t in raw.get("theaters", {}).values()]
@@ -436,6 +455,22 @@ def checks(raw, data):
                 if rt_a != rt_b and (rt_a + rt_b).count("R"):   # 12/08 YOU：PG12 のちがいは知らせない（Rだけ）
                     out.append(f"「{t['title']}」のR指定（{rt_a or 'なし'}）が、下の表（{rt_b or 'なし'}）とちがいます")
                 break
+    # ③ 号の打ちまちがい・表の曜日がカレンダーと合っているか（2026-12-25 YOU・2702 で 2/23 が（月）になっていた）
+    import datetime
+    iss = data.get("issue", ""); fix = issue_fix(iss, today)
+    if fix:
+        out.insert(0, f"号が「{iss}」になっています。「{fix}」のまちがいではありませんか？（表の曜日は、号の年から自動で付きます）")
+    for r in data.get("table", []):
+        m = re.match(r"(\d{1,2})／(\d{1,2})（([月火水木金土日])）", r.get("date") or "")
+        if not m:
+            continue
+        mo, da = int(m.group(1)), int(m.group(2))
+        try:
+            w = "月火水木金土日"[datetime.date(_year_for(mo, fix or iss), mo, da).weekday()]
+        except ValueError:
+            out.append(f"表の公開日「{r['date']}」は、カレンダーに無い日付です"); continue
+        if w != m.group(3):
+            out.append(f"表の公開日「{r['date']}」の曜日が、カレンダーでは（{w}）です")
     return out
 
 # 読み込んだときのファイルの時刻（streamlit_app._fresh が古い部品を読み直すのに使う）

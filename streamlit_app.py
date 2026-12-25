@@ -231,6 +231,9 @@ st.write("")
 c1, c2 = st.columns([1, 3])
 with c1:
     st.text_input("号（例：2612）", key="issue", max_chars=4)
+    _fix = cio.issue_fix(ss.get("issue", ""))      # 2026-12-25：過ぎた号を入れたら、その場で知らせる
+    if _fix:
+        st.error(f"「{_fix}」ではありませんか？ 年の2ケタを確かめてください。")
 with c2:
     with st.expander("📂 映画館から届いたファイルを読み込む（ある程度自動で入ります）", expanded=bool(ss.get("_import_report")) or not any(ss.get(f"{k}_title") for k in KEYS)):
         st.caption("紹介文（.doc／.docx）と上映作品の一覧（.xlsx）を、何館ぶんでもまとめて入れられます。どの館かはファイル名の【各務原】などで見分けます。"
@@ -381,6 +384,14 @@ with tabs[5]:
     # 11/06 YOU：注意のメッセージ（自動では直さない）
     for m in cio.checks(collect(), data):
         st.warning("⚠️ " + m)
+    # 2026-12-25 YOU：映画.comとくらべるチェックは、ボタンを押さなくても自動で始める（R15+ の付け忘れなど）
+    titles = [t.get("title", "") for t in data.get("theaters", {}).values()] + [r.get("title", "") for r in data.get("table", [])]
+    chk_rows, chk_wait = tchk.auto(titles)
+    chk_bad = [r for r in chk_rows if r.get("注意")]
+    if chk_wait:
+        st.info(f"🎬 作品名を映画.comで調べています（あと{chk_wait}本）。終わると、ここに結果が出ます。")
+    elif chk_bad:
+        st.warning(f"⚠️ 作品名チェックで、確かめてほしい作品が{len(chk_bad)}本あります（下の「🎬 作品名チェック」）。PDFを送る前に見てください。")
     if infos:
         with st.expander("自動で調整した所（長体など）"):
             for m in infos:
@@ -390,29 +401,38 @@ with tabs[5]:
                        file_name=f"{name}.pdf", mime="application/pdf", width="stretch", on_click="ignore")
     st.caption("このPDFの中に原稿の中身も入っています。直すときは、最初の画面の「続きから修正」にこのPDFを入れてください。OKになったら、このPDFを高橋さんにメールしてください。")
 
-    # ---- 作品名チェック（12/08 YOU：劇場版の付け忘れ・～などの区切り・R15+/R18+ に気がつけるように。AIなし・自動では直さない）
+    # ---- 作品名チェック（12/08 YOU：劇場版の付け忘れ・～などの区切り・R15+/R18+ に気がつけるように。AIなし。12/25 自動で始める・（R15+）はボタンで付く）
     st.divider()
     st.subheader("🎬 作品名チェック（映画.com・公式サイトとくらべる）")
-    st.caption("作品名だけを映画.comと各作品の公式サイトで調べます（紹介文や原稿のデータは外に出しません）。お知らせだけで、自動では直しません。")
-    titles = [t.get("title", "") for t in data.get("theaters", {}).values()] + [r.get("title", "") for r in data.get("table", [])]
-    tsig = repr(titles)
-    if st.button("🎬 作品名をチェックする（30秒ほど）", width="stretch"):
-        with st.spinner("映画.comと公式サイトを読んでいます…"):
-            try:
-                ss["title_chk"] = (tsig, tchk.check_titles(titles), None)
-            except Exception as e:
-                ss["title_chk"] = (tsig, [], str(e))
-    if "title_chk" in ss:
-        csig, rows, err = ss["title_chk"]
-        if csig != tsig: st.caption("※ チェックしたあとに作品名が変わっています。もう一度押すと今の作品名でチェックします。")
-        if err: st.warning(f"チェックできませんでした：{err}")
-        bad = [r for r in rows if r.get("注意")]
-        if rows and not bad: st.success("気になる作品名はありませんでした。")
-        for r in bad:
-            body = "<br>".join("・" + _html.escape(x) for x in r["注意"])
-            link = f"<br><small><a href='{r['url']}' target='_blank'>映画.com</a>" + (f"　<a href='{r.get('公式サイト')}' target='_blank'>公式サイト</a>" if r.get("公式サイト") else "") + "</small>" if r.get("url") else ""
-            st.markdown(f"<div style='margin-bottom:.5em'>⚠️ <b>{_html.escape(r['原稿'])}</b><br>{body}{link}</div>", unsafe_allow_html=True)
-        if rows: st.caption("映画.comに無い作品・別の作品のページを拾うこともあります。最後は公式サイトと映画館の確認が正です。")
+    st.caption("作品名を入れると、自動で映画.comと各作品の公式サイトを調べます（調べるのは作品名だけ。紹介文や原稿のデータは外に出しません）。作品名は勝手には直しません。")
+
+    def add_rate(name, rate):
+        """同じ作品（4館の枠・表の両方）に（R15+）を付ける"""
+        raw = collect()
+        for x in list(raw["theaters"].values()) + raw["table"]:
+            if x.get("title") and tchk.core(x["title"]) == tchk.core(name):
+                x["title"] = cio.with_rating(cio.norm_title(x["title"]), rate)
+        st.session_state["_pending"] = (raw, None, f"「{name}」に（{rate}）を付けました")
+
+    def wait_titles():
+        """調べているあいだだけ、3秒ごとに見に行く。終わったら画面を出し直す"""
+        left = tchk.auto(titles)[1]
+        if left: st.caption(f"調べています…（あと{left}本）")
+        else: st.rerun()
+
+    if chk_wait:
+        st.fragment(wait_titles, run_every=3)()
+    elif chk_rows and not chk_bad:
+        st.success("気になる作品名はありませんでした。")
+    for n, r in enumerate(chk_bad):
+        body = "<br>".join("・" + _html.escape(x) for x in r["注意"])
+        link = f"<br><small><a href='{r['url']}' target='_blank'>映画.com</a>" + (f"　<a href='{r.get('公式サイト')}' target='_blank'>公式サイト</a>" if r.get("公式サイト") else "") + "</small>" if r.get("url") else ""
+        st.markdown(f"<div style='margin-bottom:.5em'>⚠️ <b>{_html.escape(r['原稿'])}</b><br>{body}{link}</div>", unsafe_allow_html=True)
+        if r.get("付ける"):
+            st.button(f"（{r['付ける']}）を付ける", key=f"rate_{n}_{r['原稿']}", on_click=add_rate, args=(r["原稿"], r["付ける"]))
+    if chk_rows: st.caption("映画.comに無い作品・別の作品のページを拾うこともあります。最後は公式サイトと映画館の確認が正です。")
+    if chk_rows and not chk_wait and st.button("🎬 作品名をもう一度チェックする"):
+        tchk.auto(titles, again=True); st.rerun()
 
     # ---- AIチェック（お知らせ。自動では直さない・失敗してもPDFには関係ない）
     st.divider()
